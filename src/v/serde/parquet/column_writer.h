@@ -48,6 +48,9 @@ public:
     struct options {
         // If true, use zstd compression for the column data.
         bool compress;
+        // Max byte length for BYTE_ARRAY column statistics truncation.
+        // 0 disables truncation. Fixed-size types are always written exactly.
+        int32_t max_stats_truncate_length = 4096;
     };
 
     explicit column_writer(const schema_element&, options);
