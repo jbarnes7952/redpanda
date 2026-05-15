@@ -19,7 +19,11 @@
 #include "serde/parquet/metadata.h"
 #include "serde/parquet/shredder.h"
 
+#include <seastar/coroutine/exception.hh>
+
 #include <algorithm>
+#include <limits>
+#include <stdexcept>
 
 namespace serde::parquet {
 
@@ -50,6 +54,7 @@ public:
             if (!element.is_leaf()) {
                 return;
             }
+            bool is_bool = std::holds_alternative<bool_type>(element.type);
             _columns.emplace(
               element.position,
               column{
@@ -58,6 +63,7 @@ public:
                   element,
                   {
                     .compress = _opts.compress,
+                    .bloom_filter_ndv = is_bool ? 0 : _opts.bloom_filter_ndv,
                   }),
               });
         });
@@ -149,6 +155,20 @@ public:
             rg.num_rows = row_count;
             rg.total_byte_size += chunk.meta_data.total_uncompressed_size;
             rg.total_compressed_size += chunk.meta_data.total_compressed_size;
+            if (flushed.bloom_filter.size_bytes() > 0) {
+                chunk.meta_data.bloom_filter_offset = _flushed_bytes;
+                auto bf_size = flushed.bloom_filter.size_bytes();
+                if (
+                  bf_size
+                  > static_cast<size_t>(std::numeric_limits<int32_t>::max())) {
+                    co_await ss::coroutine::return_exception(
+                      std::runtime_error(
+                        "bloom filter exceeds int32 size limit"));
+                }
+                chunk.meta_data.bloom_filter_length = static_cast<int32_t>(
+                  bf_size);
+                co_await write_iobuf(std::move(flushed.bloom_filter));
+            }
             rg.columns.push_back(std::move(chunk));
         }
         if (page_count == 0) {

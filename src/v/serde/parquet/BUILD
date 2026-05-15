@@ -100,6 +100,18 @@ redpanda_cc_library(
 )
 
 redpanda_cc_library(
+    name = "bloom_filter",
+    srcs = ["bloom_filter.cc"],
+    hdrs = ["bloom_filter.h"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "//src/v/bytes:iobuf",
+        "//src/v/serde/thrift:compact",
+        "//src/v/utils:vint",
+    ],
+)
+
+redpanda_cc_library(
     name = "column_writer",
     srcs = [
         "column_stats_collector.cc",
@@ -110,6 +122,7 @@ redpanda_cc_library(
         "column_writer.h",
     ],
     deps = [
+        ":bloom_filter",
         ":encoding",
         ":metadata",
         ":schema",
@@ -120,6 +133,7 @@ redpanda_cc_library(
         "//src/v/compression",
         "//src/v/container:chunked_vector",
         "//src/v/hashing:crc32",
+        "//src/v/hashing:xx",
         "@abseil-cpp//absl/numeric:int128",
         "@seastar",
     ],

@@ -37,6 +37,9 @@ struct flushed_pages {
     chunked_vector<data_page> pages;
     // Stats for all flushed pages
     statistics stats;
+    // Serialized bloom filter for this column. Empty when bloom filters are
+    // disabled (bloom_filter_ndv == 0) or for boolean columns.
+    iobuf bloom_filter;
 };
 
 // A writer for a single column of parquet data.
@@ -48,6 +51,9 @@ public:
     struct options {
         // If true, use zstd compression for the column data.
         bool compress;
+        // Expected number of distinct values per row group for bloom filter
+        // sizing. 0 disables bloom filters for this column.
+        size_t bloom_filter_ndv = 0;
     };
 
     explicit column_writer(const schema_element&, options);

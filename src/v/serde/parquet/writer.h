@@ -56,6 +56,15 @@ public:
         // Row groups are flushed to disk internally if they exceed this size.
         static constexpr int64_t default_row_group_size = 128_MiB;
         int64_t row_group_size = default_row_group_size;
+
+        // Expected number of distinct values per column per row group, used
+        // to size bloom filters for non-boolean columns. 0 disables bloom
+        // filters. When enabled, default_bloom_filter_ndv (~12 KiB per
+        // column) is a reasonable starting point: filters are automatically
+        // discarded at flush if the fill ratio indicates FPP > ~10%, which
+        // occurs at roughly 1.5× the configured NDV (~15K for the default).
+        static constexpr size_t default_bloom_filter_ndv = 10'000;
+        size_t bloom_filter_ndv = 0;
     };
 
     // Create a new parquet file writer using the given options that
