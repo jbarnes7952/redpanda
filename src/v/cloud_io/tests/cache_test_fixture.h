@@ -185,6 +185,11 @@ public:
     const access_time_tracker& tracker() const {
         return sharded_cache.local()._access_time_tracker;
     }
+
+    ss::future<cache::delete_file_result>
+    call_delete_file_and_empty_parents(std::string path) {
+        return sharded_cache.local().delete_file_and_empty_parents(path);
+    }
 };
 
 } // namespace cloud_io

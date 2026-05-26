@@ -136,7 +136,7 @@ void cache::update_max_bytes() {
     }
 }
 
-ss::future<bool>
+ss::future<cache::delete_file_result>
 cache::delete_file_and_empty_parents(const std::string_view& key) {
     auto guard = _gate.hold();
 
@@ -145,6 +145,7 @@ cache::delete_file_and_empty_parents(const std::string_view& key) {
     std::filesystem::path normal_cache_dir = _cache_dir.lexically_normal();
 
     size_t deletions = 0;
+    bool leaf_deleted = false;
 
     auto [p1, p2] = std::mismatch(
       normal_cache_dir.begin(), normal_cache_dir.end(), normal_path.begin());
@@ -163,11 +164,27 @@ cache::delete_file_and_empty_parents(const std::string_view& key) {
         try {
             vlog(log.trace, "Removing {}", normal_path);
             co_await ss::remove_file(normal_path.native());
+            if (deletions == 0) {
+                leaf_deleted = true;
+            }
             deletions++;
         } catch (const std::filesystem::filesystem_error& e) {
             if (e.code() == std::errc::directory_not_empty) {
                 // we stop when we find a non-empty directory
-                co_return deletions > 1;
+                co_return {
+                  .leaf_deleted = leaf_deleted,
+                  .parents_deleted = deletions > 1};
+            } else if (e.code() == std::errc::no_such_file_or_directory) {
+                if (deletions > 0) {
+                    // A parent directory is already gone; stop.
+                    co_return {
+                      .leaf_deleted = leaf_deleted,
+                      .parents_deleted = deletions > 1};
+                }
+                // Leaf file already gone (race with concurrent
+                // trim/invalidate); keep walking to clean up any now-empty
+                // parent directories.
+                deletions++;
             } else {
                 throw;
             }
@@ -175,7 +192,7 @@ cache::delete_file_and_empty_parents(const std::string_view& key) {
         normal_path = normal_path.parent_path();
     }
 
-    co_return deletions > 1;
+    co_return {.leaf_deleted = leaf_deleted, .parents_deleted = deletions > 1};
 }
 
 uint64_t cache::get_total_cleaned() { return _total_cleaned; }
@@ -630,13 +647,14 @@ cache::remove_segment_full(const file_list_item& file_stat) {
     try {
         uint64_t this_segment_deleted_bytes{0};
 
-        auto deleted_parents = co_await delete_file_and_empty_parents(
-          file_stat.path);
-        result.deleted_size += file_stat.size;
-        this_segment_deleted_bytes += file_stat.size;
-        _current_cache_size -= file_stat.size;
-        _current_cache_objects -= 1;
-        result.deleted_count += 1;
+        auto del = co_await delete_file_and_empty_parents(file_stat.path);
+        if (del.leaf_deleted) {
+            result.deleted_size += file_stat.size;
+            this_segment_deleted_bytes += file_stat.size;
+            _current_cache_size -= file_stat.size;
+            _current_cache_objects -= 1;
+            result.deleted_count += 1;
+        }
 
         // Determine whether we should delete indices along with the
         // object we have just deleted
@@ -648,7 +666,7 @@ cache::remove_segment_full(const file_list_item& file_stat) {
             // and tx file along with the segment
             tx_file = fmt::format("{}.tx", file_stat.path);
             index_file = fmt::format("{}.index", file_stat.path);
-        } else if (deleted_parents) {
+        } else if (del.parents_deleted) {
             auto immediate_parent = std::string(
               std::filesystem::path(file_stat.path).parent_path());
             static constexpr std::string_view chunks_suffix{"_chunks"};
@@ -1402,11 +1420,13 @@ ss::future<> cache::_invalidate(const std::filesystem::path& key) {
         auto path = (_cache_dir / key).native();
         auto stat = co_await ss::file_stat(path);
         _access_time_tracker.remove(key.native());
-        co_await delete_file_and_empty_parents(path);
-        _current_cache_size -= stat.size;
-        _current_cache_objects -= 1;
-        probe.set_size(_current_cache_size);
-        probe.set_num_files(_current_cache_objects);
+        auto del = co_await delete_file_and_empty_parents(path);
+        if (del.leaf_deleted) {
+            _current_cache_size -= stat.size;
+            _current_cache_objects -= 1;
+            probe.set_size(_current_cache_size);
+            probe.set_num_files(_current_cache_objects);
+        }
     } catch (const std::filesystem::filesystem_error& e) {
         if (e.code() == std::errc::no_such_file_or_directory) {
             vlog(

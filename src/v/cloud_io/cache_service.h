@@ -219,6 +219,11 @@ private:
         bool trim_missed_tmp_files{false};
     };
 
+    struct delete_file_result {
+        bool leaf_deleted{false};
+        bool parents_deleted{false};
+    };
+
     ss::future<std::optional<cache_item>> _get(std::filesystem::path key);
 
     /// Remove object from cache
@@ -278,8 +283,10 @@ private:
     /// until it meet a non-empty directory.
     ///
     /// \param key if a path to a file what should be deleted
-    /// \return true if any parents were deleted
-    ss::future<bool> delete_file_and_empty_parents(const std::string_view& key);
+    /// \return leaf_deleted=true iff the leaf was actually removed;
+    /// parents_deleted=true iff at least one empty parent directory was removed
+    ss::future<delete_file_result>
+    delete_file_and_empty_parents(const std::string_view& key);
 
     /// Block until enough space is available to commit to a reservation
     /// (only runs on shard 0)

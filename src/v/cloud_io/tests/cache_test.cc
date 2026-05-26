@@ -980,3 +980,34 @@ FIXTURE_TEST(staging_file_abandoned_releases_reservation, cache_test_fixture) {
     BOOST_CHECK_EQUAL(cache.get_usage_objects(), pre_objects);
     BOOST_CHECK(!cache.get(KEY).get().has_value());
 }
+
+// Validate that delete_file_and_empty_parents tolerates ENOENT on the leaf
+// file (race with a concurrent trim or invalidate) and still walks up to clean
+// any now-empty parent directories.
+FIXTURE_TEST(delete_file_and_empty_parents_enoent, cache_test_fixture) {
+    auto chunks_dir = CACHE_DIR / "segment_chunks";
+    auto chunk0 = chunks_dir / "0";
+
+    // Case 1: leaf already gone, empty parent directory present.
+    // Parent should be removed; no exception.
+    std::filesystem::create_directories(chunks_dir);
+    auto r1 = call_delete_file_and_empty_parents(chunk0.native()).get();
+    BOOST_CHECK(!r1.leaf_deleted);
+    BOOST_CHECK(r1.parents_deleted);
+    BOOST_CHECK(!std::filesystem::exists(chunks_dir));
+
+    // Case 2: both leaf and parent already gone.
+    // Should not throw.
+    BOOST_CHECK_NO_THROW(
+      call_delete_file_and_empty_parents(chunk0.native()).get());
+
+    // Case 3 (normal): leaf present; both file and empty parent removed.
+    std::filesystem::create_directories(chunks_dir);
+    {
+        std::ofstream f{chunk0};
+    }
+    auto r3 = call_delete_file_and_empty_parents(chunk0.native()).get();
+    BOOST_CHECK(r3.leaf_deleted);
+    BOOST_CHECK(r3.parents_deleted);
+    BOOST_CHECK(!std::filesystem::exists(chunks_dir));
+}
